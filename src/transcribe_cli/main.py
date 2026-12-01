@@ -8,10 +8,12 @@ import sys
 import tempfile
 from pathlib import Path
 
+from tqdm import tqdm
+
 from transcribe_cli.audio import prepare_audio_for_asr
 from transcribe_cli.progress import PipelineProgress
 from transcribe_cli.refiner import refine_transcript_with_ollama
-from transcribe_cli.transcriber import transcribe_pt_br
+from transcribe_cli.transcriber import output_exists_in_data, transcribe_pt_br
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -61,8 +63,38 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _prompt_overwrite_existing_output(output_path: Path) -> bool:
+    """Ask user whether to overwrite existing transcript file or abort pipeline."""
+    existing_file = Path("/data") / output_path.name
+    prompt = (
+        f"\nTranscrição já encontrada em '{existing_file}'. "
+        "Deseja sobrescrever refazendo a transcrição [s] ou não fazer nada [n]? [s/N]: "
+    )
+    while True:
+        try:
+            answer = input(prompt).strip().lower()
+        except EOFError:
+            return False
+
+        if answer in ("s", "sim", "y", "yes"):
+            return True
+        if answer in ("", "n", "nao", "não", "no"):
+            return False
+
+        tqdm.write("Opção inválida. Digite 's' para refazer e sobrescrever ou 'n' para não fazer nada.")
+
+
 async def _run_pipeline(args: argparse.Namespace) -> None:
     """Execute preprocessing, transcription, optional Ollama refinement, and write output."""
+    if output_exists_in_data(args.output):
+        should_overwrite = await asyncio.to_thread(
+            _prompt_overwrite_existing_output,
+            args.output,
+        )
+        if not should_overwrite:
+            print("Nenhuma ação realizada. Encerrando.")
+            return
+
     device = os.getenv("WHISPER_DEVICE", "cpu")
     compute_type = os.getenv("WHISPER_COMPUTE_TYPE", "int8")
     total_steps = 2 if args.no_refine else 3

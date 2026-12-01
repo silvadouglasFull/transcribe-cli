@@ -6,6 +6,12 @@ from pathlib import Path
 from faster_whisper import WhisperModel
 
 
+def output_exists_in_data(output_path: Path, data_dir: Path = Path("/data")) -> bool:
+    """Return True if a file with output_path's filename exists inside data_dir."""
+    candidate = data_dir / output_path.name
+    return candidate.is_file()
+
+
 def _transcribe_wav_sync(
     wav_path: Path,
     model_size: str,
