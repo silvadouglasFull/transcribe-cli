@@ -1,5 +1,5 @@
 # src/transcribe_cli/audio.py
-"""Audio extraction, MP3 caching in /data, and ASR WAV preprocessing via FFmpeg."""
+"""Audio extraction, WAV caching in /data, and ASR WAV preprocessing via FFmpeg."""
 
 import asyncio
 import json
@@ -42,52 +42,24 @@ def _probe_duration_seconds(media_path: Path) -> float | None:
         return None
 
 
-def _has_matching_duration(source_path: Path, candidate_mp3: Path) -> bool:
-    """Check whether existing MP3 matches source media duration within tolerance."""
+def _has_matching_duration(source_path: Path, candidate_wav: Path) -> bool:
+    """Check whether existing WAV matches source media duration within tolerance."""
     source_duration = _probe_duration_seconds(source_path)
-    mp3_duration = _probe_duration_seconds(candidate_mp3)
-    if source_duration is None or mp3_duration is None:
+    wav_duration = _probe_duration_seconds(candidate_wav)
+    if source_duration is None or wav_duration is None:
         return False
-    return abs(source_duration - mp3_duration) <= DURATION_TOLERANCE_SECONDS
+    return abs(source_duration - wav_duration) <= DURATION_TOLERANCE_SECONDS
 
 
-def _extract_mp3_sync(input_path: Path, output_mp3: Path) -> None:
-    """Extract audio track from media file into an MP3 file."""
-    output_mp3.parent.mkdir(parents=True, exist_ok=True)
-    command = [
-        "ffmpeg",
-        "-y",
-        "-i",
-        str(input_path),
-        "-vn",
-        "-ac",
-        "2",
-        "-ar",
-        "44100",
-        "-c:a",
-        "libmp3lame",
-        "-q:a",
-        "2",
-        str(output_mp3),
-    ]
-    result = subprocess.run(
-        command,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(f"FFmpeg MP3 extraction failed ({result.returncode}): {result.stderr.strip()}")
-
-
-def _convert_to_asr_wav_sync(source_audio_path: Path, output_wav: Path) -> None:
-    """Convert audio file into mono 16kHz PCM WAV with high-pass and loudnorm."""
+def _extract_and_clean_wav_sync(input_path: Path, output_wav: Path) -> None:
+    """Extract mono 16kHz PCM WAV with high-pass and loudness normalization."""
+    output_wav.parent.mkdir(parents=True, exist_ok=True)
     audio_filter = "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11"
     command = [
         "ffmpeg",
         "-y",
         "-i",
-        str(source_audio_path),
+        str(input_path),
         "-vn",
         "-ac",
         "1",
@@ -106,13 +78,13 @@ def _convert_to_asr_wav_sync(source_audio_path: Path, output_wav: Path) -> None:
         check=False,
     )
     if result.returncode != 0:
-        raise RuntimeError(f"FFmpeg WAV conversion failed ({result.returncode}): {result.stderr.strip()}")
+        raise RuntimeError(f"FFmpeg WAV extraction failed ({result.returncode}): {result.stderr.strip()}")
 
 
-def _prompt_skip_existing_mp3(mp3_path: Path) -> bool:
-    """Ask user interactively whether to reuse an existing MP3 with matching duration."""
+def _prompt_skip_existing_wav(wav_path: Path) -> bool:
+    """Ask user interactively whether to reuse an existing WAV with matching duration."""
     prompt = (
-        f"\nArquivo '{mp3_path}' encontrado com a mesma duração do vídeo. "
+        f"\nArquivo '{wav_path}' encontrado com a mesma duração do vídeo. "
         "Deseja pular a extração de áudio? [S/n]: "
     )
     while True:
@@ -132,30 +104,28 @@ def _prompt_skip_existing_mp3(mp3_path: Path) -> bool:
 async def prepare_audio_for_asr(
     input_path: Path,
     work_dir: Path,
-    mp3_cache_dir: Path = Path("/data"),
+    wav_cache_dir: Path = Path("/data"),
 ) -> Path:
-    """Ensure MP3 exists in mp3_cache_dir and return a 16kHz mono WAV in work_dir."""
+    """Ensure preprocessed 16kHz mono WAV exists in wav_cache_dir and return its path."""
     if not input_path.is_file():
         raise FileNotFoundError(f"Input media not found: {input_path}")
 
-    cached_mp3 = mp3_cache_dir / f"{input_path.stem}.mp3"
+    cached_wav = wav_cache_dir / f"{input_path.stem}.wav"
     should_skip_extraction = False
 
-    if cached_mp3.is_file():
+    if cached_wav.is_file():
         same_duration = await asyncio.to_thread(
             _has_matching_duration,
             input_path,
-            cached_mp3,
+            cached_wav,
         )
         if same_duration:
             should_skip_extraction = await asyncio.to_thread(
-                _prompt_skip_existing_mp3,
-                cached_mp3,
+                _prompt_skip_existing_wav,
+                cached_wav,
             )
 
     if not should_skip_extraction:
-        await asyncio.to_thread(_extract_mp3_sync, input_path, cached_mp3)
+        await asyncio.to_thread(_extract_and_clean_wav_sync, input_path, cached_wav)
 
-    cleaned_wav = work_dir / "preprocessed_16k.wav"
-    await asyncio.to_thread(_convert_to_asr_wav_sync, cached_mp3, cleaned_wav)
-    return cleaned_wav
+    return cached_wav

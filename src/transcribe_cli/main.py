@@ -35,10 +35,10 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Caminho do arquivo .txt de saída.",
     )
     parser.add_argument(
-        "--mp3-dir",
-        default=Path(os.getenv("MP3_CACHE_DIR", "/data")),
+        "--wav-dir",
+        default=Path(os.getenv("WAV_CACHE_DIR", "/data")),
         type=Path,
-        help="Diretório para salvar e reutilizar o .mp3 extraído (padrão: /data).",
+        help="Diretório para salvar e reutilizar o .wav extraído (padrão: /data).",
     )
     parser.add_argument(
         "--ollama-url",
@@ -107,7 +107,7 @@ async def _run_pipeline(args: argparse.Namespace) -> None:
         wav_path = await prepare_audio_for_asr(
             input_path=args.path,
             work_dir=work_dir,
-            mp3_cache_dir=args.mp3_dir,
+            wav_cache_dir=args.wav_dir,
         )
         progress.step("Transcrevendo áudio (pt-BR)")
 
