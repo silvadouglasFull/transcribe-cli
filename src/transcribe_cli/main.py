@@ -33,9 +33,15 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Caminho do arquivo .txt de saída.",
     )
     parser.add_argument(
+        "--mp3-dir",
+        default=Path(os.getenv("MP3_CACHE_DIR", "/data")),
+        type=Path,
+        help="Diretório para salvar e reutilizar o .mp3 extraído (padrão: /data).",
+    )
+    parser.add_argument(
         "--ollama-url",
-        default=os.getenv("OLLAMA_URL", "http://localhost/ollama"),
-        help="URL base da API local do Ollama (padrão: http://localhost/ollama).",
+        default=os.getenv("OLLAMA_URL", "http://ollama:11434"),
+        help="URL base da API local do Ollama (padrão: http://ollama:11434).",
     )
     parser.add_argument(
         "--ollama-model",
@@ -66,7 +72,11 @@ async def _run_pipeline(args: argparse.Namespace) -> None:
         PipelineProgress(total_steps=total_steps, description="Preparando áudio") as progress,
     ):
         work_dir = Path(tmp_dir)
-        wav_path = await prepare_audio_for_asr(args.path, work_dir)
+        wav_path = await prepare_audio_for_asr(
+            input_path=args.path,
+            work_dir=work_dir,
+            mp3_cache_dir=args.mp3_dir,
+        )
         progress.step("Transcrevendo áudio (pt-BR)")
 
         raw_text = await transcribe_pt_br(
