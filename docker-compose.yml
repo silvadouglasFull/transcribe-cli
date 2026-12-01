@@ -1,0 +1,33 @@
+# docker-compose.yml
+services:
+  transcrever:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    user: "1000:1000"
+    image: transcribe-cli:latest
+    tty: true
+    stdin_open: true
+    networks:
+      - ai-network
+    volumes:
+      - /home/douglas/Videos:/videos
+      - ./data:/data
+      - ./.cache:/app/.cache
+    environment:
+      - OLLAMA_URL=http://ollama:11434
+      - OLLAMA_MODEL=qwen2.5:1.5b
+      - WHISPER_MODEL=large-v3-turbo
+      - WHISPER_DEVICE=cpu
+      - WHISPER_COMPUTE_TYPE=int8
+      - HOME=/tmp
+      - XDG_CACHE_HOME=/app/.cache
+      - HF_HOME=/app/.cache/huggingface
+      - HF_TOKEN=${HF_TOKEN:-}
+
+networks:
+  ai-network:
+    external: true
