@@ -13,7 +13,7 @@ from tqdm import tqdm
 from transcribe_cli.audio import prepare_audio_for_asr
 from transcribe_cli.progress import PipelineProgress
 from transcribe_cli.refiner import refine_transcript_with_ollama
-from transcribe_cli.transcriber import output_exists_in_data, transcribe_pt_br
+from transcribe_cli.transcriber import _format_mm_ss, output_exists_in_data, transcribe_pt_br
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -111,12 +111,19 @@ async def _run_pipeline(args: argparse.Namespace) -> None:
         )
         progress.step("Transcrevendo áudio (pt-BR)")
 
+        def _on_transcription_progress(fraction: float, current_sec: float, total_sec: float) -> None:
+            elapsed_fmt = _format_mm_ss(current_sec)
+            total_fmt = _format_mm_ss(total_sec)
+            progress.set_subprogress(fraction, suffix=f"{elapsed_fmt}/{total_fmt}")
+
         raw_text = await transcribe_pt_br(
             wav_path=wav_path,
             model_size=args.whisper_model,
             device=device,
             compute_type=compute_type,
+            on_progress=_on_transcription_progress,
         )
+        progress.clear_subprogress()
         progress.step("Refinando texto no Ollama" if not args.no_refine else "Salvando arquivo")
 
         final_text = raw_text
