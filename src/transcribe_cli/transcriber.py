@@ -2,8 +2,11 @@
 """Speech-to-text transcription in Brazilian Portuguese using Faster-Whisper."""
 
 import asyncio
+from collections.abc import Callable
 from pathlib import Path
 from faster_whisper import WhisperModel
+
+ProgressCallback = Callable[[float, float, float], None]
 
 
 def output_exists_in_data(output_path: Path, data_dir: Path = Path("/data")) -> bool:
@@ -12,16 +15,24 @@ def output_exists_in_data(output_path: Path, data_dir: Path = Path("/data")) -> 
     return candidate.is_file()
 
 
+def _format_mm_ss(seconds: float) -> str:
+    """Format seconds into MM:SS for compact CLI progress display."""
+    safe_seconds = max(0, int(seconds))
+    minutes, secs = divmod(safe_seconds, 60)
+    return f"{minutes:02d}:{secs:02d}"
+
+
 def _transcribe_wav_sync(
     wav_path: Path,
     model_size: str,
     device: str,
     compute_type: str,
     initial_prompt: str,
+    on_progress: ProgressCallback | None = None,
 ) -> str:
-    """Run Whisper inference with Silero VAD to handle noisy audio segments."""
+    """Run Whisper inference with Silero VAD and report timestamp progress."""
     model = WhisperModel(model_size, device=device, compute_type=compute_type)
-    segments, _ = model.transcribe(
+    segments, info = model.transcribe(
         str(wav_path),
         language="pt",
         task="transcribe",
@@ -36,7 +47,22 @@ def _transcribe_wav_sync(
         },
         initial_prompt=initial_prompt,
     )
-    chunks: list[str] = [seg.text.strip() for seg in segments if seg.text.strip()]
+
+    duration = float(getattr(info, "duration", 0.0) or 0.0)
+    chunks: list[str] = []
+
+    for seg in segments:
+        text = seg.text.strip()
+        if text:
+            chunks.append(text)
+        if on_progress is not None and duration > 0.0:
+            current_end = min(float(seg.end), duration)
+            fraction = max(0.0, min(1.0, current_end / duration))
+            on_progress(fraction, current_end, duration)
+
+    if on_progress is not None and duration > 0.0:
+        on_progress(1.0, duration, duration)
+
     return "\n".join(chunks)
 
 
@@ -46,8 +72,16 @@ async def transcribe_pt_br(
     device: str = "cpu",
     compute_type: str = "int8",
     initial_prompt: str = "Transcrição em português do Brasil.",
+    on_progress: ProgressCallback | None = None,
 ) -> str:
     """Asynchronously transcribe a preprocessed WAV file into pt-BR text."""
+    loop = asyncio.get_running_loop()
+
+    def _thread_progress(fraction: float, current_sec: float, total_sec: float) -> None:
+        if on_progress is None:
+            return
+        loop.call_soon_threadsafe(on_progress, fraction, current_sec, total_sec)
+
     return await asyncio.to_thread(
         _transcribe_wav_sync,
         wav_path,
@@ -55,4 +89,5 @@ async def transcribe_pt_br(
         device,
         compute_type,
         initial_prompt,
+        _thread_progress if on_progress is not None else None,
     )
